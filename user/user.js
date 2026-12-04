@@ -2,6 +2,13 @@
 document.addEventListener("DOMContentLoaded", async () => {
 
     // ==========================================
+    // PREVENT DUPLICATE INITIALIZATION
+    // ==========================================
+
+    if (window.__uniBusStudentInitialized) return;
+    window.__uniBusStudentInitialized = true;
+
+    // ==========================================
     // AUTHENTICATION
     // ==========================================
 
@@ -39,6 +46,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     const refreshBtn = document.getElementById("refreshBtn");
     const logoutBtn = document.getElementById("logoutBtn");
 
+    const trackingBus = document.getElementById("trackingBus");
+    const trackingStatus = document.getElementById("trackingStatus");
+    const trackingUpdated = document.getElementById("trackingUpdated");
+
+    // ==========================================
+    // TRACKING STATE
+    // ==========================================
+
+    let transport = {
+        buses: [],
+        routes: [],
+        assignments: [],
+        routeStops: [],
+        stops: []
+    };
+
+    let map = null;
+    let routeLayer = null;
+    let busMarker = null;
+    let timer = null;
+    let generation = 0;
+    let busy = false;
+
     // ==========================================
     // PROFILE
     // ==========================================
@@ -60,7 +90,11 @@ document.addEventListener("DOMContentLoaded", async () => {
             return;
         }
 
-        const name = profile.full_name || profile.login_id || "Student";
+        const name =
+            profile.full_name ||
+            profile.login_id ||
+            "Student";
+
         const firstLetter = name.charAt(0).toUpperCase();
 
         studentNameEl.textContent = name;
@@ -68,29 +102,35 @@ document.addEventListener("DOMContentLoaded", async () => {
         profileNameEl.textContent = name;
         accountFullNameEl.textContent = name;
 
-        loginIdEl.textContent = profile.login_id || "Not available";
+        loginIdEl.textContent =
+            profile.login_id || "Not available";
 
         studentAvatarEl.textContent = firstLetter;
         accountAvatarEl.textContent = firstLetter;
     }
 
     // ==========================================
-    // LOAD BUSES AND ROUTES
+    // LOAD TRANSPORT DATA
     // ==========================================
 
     async function loadTransportData() {
 
         busListEl.innerHTML = `
-            <div class="loading-card">Loading buses...</div>
+            <div class="loading-card">
+                Loading buses...
+            </div>
         `;
 
         routeListEl.innerHTML = `
-            <div class="loading-card">Loading routes...</div>
+            <div class="loading-card">
+                Loading routes...
+            </div>
         `;
 
         try {
 
             // Load buses
+
             const {
                 data: buses,
                 error: busError
@@ -99,11 +139,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 .select("*")
                 .order("bus_number");
 
-            if (busError) {
-                throw busError;
-            }
+            if (busError) throw busError;
 
             // Load routes
+
             const {
                 data: routes,
                 error: routeError
@@ -112,11 +151,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 .select("*")
                 .order("route_name");
 
-            if (routeError) {
-                throw routeError;
-            }
+            if (routeError) throw routeError;
 
-            // Load bus-route assignments
+            // Load assignments
+
             const {
                 data: assignments,
                 error: assignmentError
@@ -124,11 +162,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 .from("bus_route_assignments")
                 .select("*");
 
-            if (assignmentError) {
-                throw assignmentError;
-            }
+            if (assignmentError) throw assignmentError;
 
             // Load route stops
+
             const {
                 data: routeStops,
                 error: routeStopError
@@ -137,11 +174,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 .select("*")
                 .order("stop_order");
 
-            if (routeStopError) {
-                throw routeStopError;
-            }
+            if (routeStopError) throw routeStopError;
 
-            // Load stop information
+            // Load stops
+
             const {
                 data: stops,
                 error: stopError
@@ -149,9 +185,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 .from("stops")
                 .select("*");
 
-            if (stopError) {
-                throw stopError;
-            }
+            if (stopError) throw stopError;
 
             // ======================================
             // FILTER ACTIVE RECORDS
@@ -170,7 +204,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             );
 
             // ======================================
-            // STATISTICS
+            // DASHBOARD STATISTICS
             // ======================================
 
             busCountEl.textContent = activeBuses.length;
@@ -180,7 +214,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             routeCountEl.textContent = activeRoutes.length;
 
             // ======================================
-            // DISPLAY BUS INFORMATION
+            // RENDER BUSES
             // ======================================
 
             renderBuses(
@@ -190,7 +224,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             );
 
             // ======================================
-            // DISPLAY ROUTES
+            // RENDER ROUTES
             // ======================================
 
             renderRoutes(
@@ -199,12 +233,39 @@ document.addEventListener("DOMContentLoaded", async () => {
                 stops || []
             );
 
-            configureTracking(activeBuses, activeRoutes, activeAssignments, routeStops || [], stops || []);
+            // ======================================
+            // CONFIGURE TRACKING
+            // ======================================
+
+            try {
+
+                configureTracking(
+                    activeBuses,
+                    activeRoutes,
+                    activeAssignments,
+                    routeStops || [],
+                    stops || []
+                );
+
+            } catch (trackingError) {
+
+                console.error(
+                    "Tracking initialization error:",
+                    trackingError
+                );
+
+                trackingStatus.textContent =
+                    "Map initialization failed. Please refresh the page.";
+            }
+
             console.log("Transport data loaded successfully.");
 
         } catch (error) {
 
-            console.error("Transport data loading error:", error);
+            console.error(
+                "Transport data loading error:",
+                error
+            );
 
             busListEl.innerHTML = `
                 <div class="error-card">
@@ -235,11 +296,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     function renderBuses(buses, routes, assignments) {
 
         if (!buses.length) {
+
             busListEl.innerHTML = `
                 <div class="empty-card">
                     No active buses are currently available.
                 </div>
             `;
+
             return;
         }
 
@@ -252,10 +315,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             );
 
             const route = assignment
-                ? routes.find(item => item.id === assignment.route_id)
+                ? routes.find(
+                    item => item.id === assignment.route_id
+                )
                 : null;
 
-            const busName = bus.bus_name || bus.bus_number || "University Bus";
+            const busName =
+                bus.bus_name ||
+                bus.bus_number ||
+                "University Bus";
 
             const routeName = route
                 ? route.route_name
@@ -270,6 +338,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             card.className = "bus-card";
 
             card.innerHTML = `
+
                 <div class="bus-card-top">
 
                     <div class="bus-card-title">
@@ -277,11 +346,16 @@ document.addEventListener("DOMContentLoaded", async () => {
                         <div class="bus-icon">🚌</div>
 
                         <div>
-                            <h3>${escapeHTML(busName)}</h3>
+
+                            <h3>
+                                ${escapeHTML(busName)}
+                            </h3>
 
                             <p class="bus-number">
-                                Bus Number: ${escapeHTML(bus.bus_number || "N/A")}
+                                Bus Number:
+                                ${escapeHTML(bus.bus_number || "N/A")}
                             </p>
+
                         </div>
 
                     </div>
@@ -293,21 +367,35 @@ document.addEventListener("DOMContentLoaded", async () => {
                 </div>
 
                 <div class="bus-info-row">
+
                     <span class="bus-info-icon">🗺️</span>
 
                     <div class="bus-info-text">
+
                         Route:
-                        <strong>${escapeHTML(routeName)}</strong>
+
+                        <strong>
+                            ${escapeHTML(routeName)}
+                        </strong>
+
                     </div>
+
                 </div>
 
                 <div class="bus-info-row">
+
                     <span class="bus-info-icon">📍</span>
 
                     <div class="bus-info-text">
+
                         Tracking:
-                        <strong>Select Track Bus to check live location</strong>
+
+                        <strong>
+                            Select Track Bus to check live location
+                        </strong>
+
                     </div>
+
                 </div>
 
                 <div class="bus-card-footer">
@@ -326,10 +414,39 @@ document.addEventListener("DOMContentLoaded", async () => {
                 </div>
             `;
 
-            card.querySelector(".track-btn").addEventListener("click", () => {
-                selectTrackingBus(bus.id);
-                document.getElementById("tracking").scrollIntoView();
-            });
+            card.querySelector(".track-btn")
+                .addEventListener("click", () => {
+
+                    try {
+
+                        selectTrackingBus(bus.id);
+
+                        document
+                            .getElementById("tracking")
+                            .scrollIntoView({
+                                behavior: "smooth"
+                            });
+
+                        document
+                            .querySelectorAll(".nav-link")
+                            .forEach(link => {
+
+                                link.classList.toggle(
+                                    "active",
+                                    link.getAttribute("href") === "#tracking"
+                                );
+
+                            });
+
+                    } catch (error) {
+
+                        console.error("Track Bus error:", error);
+
+                        showToast("Could not open bus tracking.");
+                    }
+
+                });
+
             busListEl.appendChild(card);
         });
     }
@@ -341,11 +458,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     function renderRoutes(routes, routeStops, stops) {
 
         if (!routes.length) {
+
             routeListEl.innerHTML = `
                 <div class="empty-card">
                     No active routes are currently available.
                 </div>
             `;
+
             return;
         }
 
@@ -353,12 +472,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         routes.forEach(route => {
 
-            // Get stops belonging to this route
             const currentRouteStops = routeStops
-                .filter(item => item.route_id === route.id)
-                .sort((a, b) => a.stop_order - b.stop_order);
+                .filter(
+                    item => item.route_id === route.id
+                )
+                .sort(
+                    (a, b) => a.stop_order - b.stop_order
+                );
 
-            // Match stop IDs to actual stop records
             const routeStopDetails = currentRouteStops.map(item => {
 
                 const stop = stops.find(
@@ -367,7 +488,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
                 return {
                     order: item.stop_order,
-                    name: stop ? stop.stop_name : "Unknown stop"
+                    name: stop
+                        ? stop.stop_name
+                        : "Unknown stop"
                 };
             });
 
@@ -380,10 +503,15 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (routeStopDetails.length) {
 
                 stopsHTML = routeStopDetails.map(stop => `
+
                     <div class="stop-chip">
+
                         <span>${stop.order}.</span>
+
                         ${escapeHTML(stop.name)}
+
                     </div>
+
                 `).join("");
 
             } else {
@@ -396,30 +524,503 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
 
             card.innerHTML = `
+
                 <div class="route-card-header">
 
                     <div>
-                        <h3>🗺️ ${escapeHTML(route.route_name)}</h3>
+
+                        <h3>
+                            🗺️ ${escapeHTML(route.route_name)}
+                        </h3>
 
                         <p class="route-description">
-                            ${escapeHTML(route.description || "University bus route")}
+
+                            ${escapeHTML(
+                                route.description ||
+                                "University bus route"
+                            )}
+
                         </p>
+
                     </div>
 
                     <span class="route-stop-count">
+
                         ${routeStopDetails.length} Stops
+
                     </span>
 
                 </div>
 
                 <div class="stops-list">
+
                     ${stopsHTML}
+
                 </div>
             `;
 
             routeListEl.appendChild(card);
         });
     }
+
+    // ==========================================
+    // INITIALIZE MAP ONLY ONCE
+    // ==========================================
+
+    function initializeMap() {
+
+        if (map) {
+            return map;
+        }
+
+        if (typeof L === "undefined") {
+            throw new Error("Leaflet library is not loaded.");
+        }
+
+        const mapContainer =
+            document.getElementById("studentMap");
+
+        if (!mapContainer) {
+            throw new Error("Student map container not found.");
+        }
+
+        // Reuse an existing UniBus map if available.
+
+        if (window.__uniBusStudentMap) {
+
+            map = window.__uniBusStudentMap;
+            routeLayer = window.__uniBusStudentRouteLayer;
+
+            return map;
+        }
+
+        map = L.map(mapContainer);
+
+        window.__uniBusStudentMap = map;
+
+        map.setView([23.81, 90.41], 11);
+
+        L.tileLayer(
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            {
+                maxZoom: 19,
+
+                attribution:
+                    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            }
+        ).addTo(map);
+
+        routeLayer = L.featureGroup().addTo(map);
+
+        window.__uniBusStudentRouteLayer = routeLayer;
+
+        console.log("Student map initialized successfully.");
+
+        return map;
+    }
+
+    // ==========================================
+    // VALIDATE COORDINATES
+    // ==========================================
+
+    function validPoint(lat, lng) {
+
+        return (
+            typeof lat === "number" &&
+            typeof lng === "number" &&
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            Math.abs(lat) <= 90 &&
+            Math.abs(lng) <= 180
+        );
+    }
+
+    // ==========================================
+    // REMOVE BUS MARKER
+    // ==========================================
+
+    function clearMarker() {
+
+        if (busMarker && map) {
+
+            map.removeLayer(busMarker);
+
+        }
+
+        busMarker = null;
+
+        trackingUpdated.textContent =
+            "Last GPS update: —";
+    }
+
+    // ==========================================
+    // CONFIGURE TRACKING DROPDOWN
+    // ==========================================
+
+    function configureTracking(
+        buses,
+        routes,
+        assignments,
+        routeStops,
+        stops
+    ) {
+
+        transport = {
+            buses,
+            routes,
+            assignments,
+            routeStops,
+            stops
+        };
+
+        const previous = trackingBus.value;
+
+        trackingBus.replaceChildren(
+            new Option("Choose a bus", "")
+        );
+
+        buses.forEach(bus => {
+
+            trackingBus.add(
+                new Option(
+                    bus.bus_name ||
+                    bus.bus_number ||
+                    "University Bus",
+
+                    bus.id
+                )
+            );
+
+        });
+
+        const selectedBus = buses.some(
+            bus => bus.id === previous
+        )
+            ? previous
+            : (buses[0]?.id || "");
+
+        selectTrackingBus(selectedBus);
+    }
+
+    // ==========================================
+    // SELECT BUS FOR TRACKING
+    // ==========================================
+
+    function selectTrackingBus(id) {
+
+        trackingBus.value = id;
+
+        generation++;
+
+        clearInterval(timer);
+
+        timer = null;
+
+        clearMarker();
+
+        initializeMap();
+
+        routeLayer.clearLayers();
+
+        const assignment = transport.assignments.find(
+            item => item.bus_id === id
+        );
+
+        const route = transport.routes.find(
+            item => item.id === assignment?.route_id
+        );
+
+        // ======================================
+        // DRAW ROUTE POLYLINE
+        // ======================================
+
+        const geometry = route?.route_geometry;
+
+        const raw = Array.isArray(geometry)
+            ? geometry
+            : geometry?.coordinates;
+
+        const points = (
+            Array.isArray(raw) ? raw : []
+        )
+            .filter(point =>
+                Array.isArray(point) &&
+                validPoint(point[1], point[0])
+            )
+            .map(point => [
+                point[1],
+                point[0]
+            ]);
+
+        if (points.length > 1) {
+
+            L.polyline(points, {
+
+                color: "#2563eb",
+                weight: 5,
+                opacity: 0.9
+
+            }).addTo(routeLayer);
+        }
+
+        // ======================================
+        // DRAW BUS STOP MARKERS
+        // ======================================
+
+        transport.routeStops
+            .filter(
+                item => item.route_id === route?.id
+            )
+            .forEach(item => {
+
+                const stop = transport.stops.find(
+                    s => s.id === item.stop_id
+                );
+
+                if (
+                    !stop ||
+                    !validPoint(
+                        stop.latitude,
+                        stop.longitude
+                    )
+                ) {
+                    return;
+                }
+
+                const label =
+                    document.createElement("span");
+
+                label.textContent =
+                    `${item.stop_order}. ${stop.stop_name || "Stop"}`;
+
+                L.circleMarker(
+                    [
+                        stop.latitude,
+                        stop.longitude
+                    ],
+                    {
+                        radius: 6,
+                        color: "#2563eb",
+                        fillColor: "#ffffff",
+                        fillOpacity: 1,
+                        weight: 2
+                    }
+                )
+                    .bindTooltip(label)
+                    .addTo(routeLayer);
+            });
+
+        // ======================================
+        // ADJUST MAP VIEW
+        // ======================================
+
+        map.invalidateSize();
+
+        if (routeLayer.getBounds().isValid()) {
+
+            map.fitBounds(
+                routeLayer.getBounds(),
+                {
+                    padding: [25, 25],
+                    maxZoom: 16
+                }
+            );
+
+        }
+
+        if (!id) {
+
+            trackingStatus.textContent =
+                "Choose a bus to track.";
+
+            return;
+        }
+
+        trackingStatus.textContent =
+            "Checking live location...";
+
+        refreshLocation();
+
+        timer = setInterval(
+            refreshLocation,
+            5000
+        );
+    }
+
+    // ==========================================
+    // FETCH LIVE GPS LOCATION
+    // ==========================================
+
+    async function refreshLocation() {
+
+        const id = trackingBus.value;
+
+        if (!id || !map || busy) {
+            return;
+        }
+
+        busy = true;
+
+        const request = generation;
+
+        try {
+
+            const {
+                data,
+                error
+            } = await supabaseClient
+                .from("bus_locations")
+                .select(
+                    "bus_id, trip_id, latitude, longitude, updated_at"
+                )
+                .eq("bus_id", id)
+                .maybeSingle();
+
+            if (request !== generation) {
+                return;
+            }
+
+            if (error) {
+                throw error;
+            }
+
+            // No accessible GPS location
+
+            if (
+                !data ||
+                !validPoint(
+                    data.latitude,
+                    data.longitude
+                )
+            ) {
+
+                clearMarker();
+
+                trackingStatus.textContent =
+                    "No live GPS location available. The bus may not be on a trip.";
+
+                return;
+            }
+
+            // Check GPS freshness
+
+            const age =
+                Date.now() -
+                Date.parse(data.updated_at);
+
+            if (
+                !Number.isFinite(age) ||
+                age > 60000 ||
+                age < -30000
+            ) {
+
+                clearMarker();
+
+                trackingStatus.textContent =
+                    "GPS update is stale or unavailable. Waiting for fresh coordinates.";
+
+                return;
+            }
+
+            const point = [
+                data.latitude,
+                data.longitude
+            ];
+
+            // ==================================
+            // CREATE OR UPDATE BUS MARKER
+            // ==================================
+
+            if (!busMarker) {
+
+                const busIcon = L.divIcon({
+
+                    className: "student-bus-marker",
+
+                    html: "🚌",
+
+                    iconSize: [36, 36],
+
+                    iconAnchor: [18, 18]
+
+                });
+
+                busMarker = L.marker(
+                    point,
+                    {
+                        icon: busIcon
+                    }
+                ).addTo(map);
+
+                const selectedBus = transport.buses.find(
+                    bus => bus.id === id
+                );
+
+                const label =
+                    document.createElement("span");
+
+                label.textContent =
+                    selectedBus?.bus_name ||
+                    "University Bus";
+
+                busMarker.bindTooltip(label);
+
+                map.panTo(point);
+
+            } else {
+
+                busMarker.setLatLng(point);
+            }
+
+            trackingStatus.textContent =
+                "🟢 Live GPS • Refreshing every 5 seconds";
+
+            trackingUpdated.textContent =
+                "Last GPS update: " +
+                new Date(data.updated_at).toLocaleString();
+
+            console.log("Student bus location updated.");
+
+        } catch (error) {
+
+            if (request === generation) {
+
+                clearMarker();
+
+                trackingStatus.textContent =
+                    "Could not load GPS location. Retrying...";
+
+                console.error(
+                    "Student GPS error:",
+                    error
+                );
+            }
+
+        } finally {
+
+            busy = false;
+        }
+    }
+
+    // ==========================================
+    // TRACKING DROPDOWN EVENT
+    // ==========================================
+
+    trackingBus.addEventListener("change", () => {
+
+        try {
+
+            selectTrackingBus(trackingBus.value);
+
+        } catch (error) {
+
+            console.error("Bus selection error:", error);
+
+            trackingStatus.textContent =
+                "Could not initialize tracking.";
+        }
+
+    });
 
     // ==========================================
     // HTML ESCAPING
@@ -441,31 +1042,42 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     function showToast(message) {
 
-        const toast = document.getElementById("toast");
+        const toast =
+            document.getElementById("toast");
 
         toast.textContent = message;
+
         toast.classList.add("show");
 
         setTimeout(() => {
+
             toast.classList.remove("show");
+
         }, 3000);
     }
 
     // ==========================================
-    // REFRESH
+    // REFRESH DASHBOARD
     // ==========================================
 
     refreshBtn.addEventListener("click", async () => {
 
         refreshBtn.disabled = true;
+
         refreshBtn.textContent = "Loading...";
 
-        await loadTransportData();
+        try {
 
-        refreshBtn.disabled = false;
-        refreshBtn.textContent = "↻ Refresh";
+            await loadTransportData();
 
-        showToast("Dashboard refreshed.");
+            showToast("Dashboard refreshed.");
+
+        } finally {
+
+            refreshBtn.disabled = false;
+
+            refreshBtn.textContent = "↻ Refresh";
+        }
     });
 
     // ==========================================
@@ -475,9 +1087,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     logoutBtn.addEventListener("click", async () => {
 
         logoutBtn.disabled = true;
+
         logoutBtn.textContent = "Logging out...";
 
-        const { error } = await supabaseClient.auth.signOut();
+        const { error } =
+            await supabaseClient.auth.signOut();
 
         if (error) {
 
@@ -486,10 +1100,17 @@ document.addEventListener("DOMContentLoaded", async () => {
             showToast("Could not log out.");
 
             logoutBtn.disabled = false;
+
             logoutBtn.textContent = "Logout";
 
             return;
         }
+
+        clearInterval(timer);
+
+        generation++;
+
+        clearMarker();
 
         window.location.href = "/";
     });
@@ -498,106 +1119,59 @@ document.addEventListener("DOMContentLoaded", async () => {
     // SIDEBAR NAVIGATION
     // ==========================================
 
-    const navLinks = document.querySelectorAll(".nav-link");
+    const navLinks =
+        document.querySelectorAll(".nav-link");
 
     navLinks.forEach(link => {
 
         link.addEventListener("click", () => {
 
             navLinks.forEach(item => {
+
                 item.classList.remove("active");
+
             });
 
             link.classList.add("active");
+
+            if (
+                link.getAttribute("href") === "#tracking" &&
+                map
+            ) {
+
+                setTimeout(() => {
+
+                    map.invalidateSize();
+
+                }, 300);
+            }
         });
+    });
+
+    // ==========================================
+    // PAGE CLEANUP
+    // ==========================================
+
+    window.addEventListener("pagehide", () => {
+
+        clearInterval(timer);
+
+        generation++;
+
+        clearMarker();
+    });
+
+    window.addEventListener("pageshow", event => {
+
+        if (event.persisted) {
+
+            selectTrackingBus(trackingBus.value);
+        }
     });
 
     // ==========================================
     // INITIAL LOAD
     // ==========================================
-
-
-    // Student tracking: polling first, Realtime can be enabled separately.
-    const trackingBus = document.getElementById("trackingBus");
-    const trackingStatus = document.getElementById("trackingStatus");
-    const trackingUpdated = document.getElementById("trackingUpdated");
-    let transport = { buses: [], routes: [], assignments: [], routeStops: [], stops: [] };
-    let map, routeLayer, busMarker, timer, generation = 0, busy = false;
-    function clearMarker() {
-        if (busMarker && map) map.removeLayer(busMarker);
-        busMarker = null;
-        trackingUpdated.textContent = "Last GPS update: —";
-    }
-    function validPoint(lat, lng) {
-        return typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-    }
-    function configureTracking(buses, routes, assignments, routeStops, stops) {
-        transport = { buses, routes, assignments, routeStops, stops };
-        const previous = trackingBus.value;
-        trackingBus.replaceChildren(new Option("Choose a bus", ""));
-        buses.forEach(bus => trackingBus.add(new Option(bus.bus_name || bus.bus_number || "University Bus", bus.id)));
-        selectTrackingBus(buses.some(b => b.id === previous) ? previous : (buses[0]?.id || ""));
-    }
-    function selectTrackingBus(id) {
-        trackingBus.value = id;
-        generation++;
-        clearMarker();
-        if (typeof L === "undefined") { trackingStatus.textContent = "Map library failed to load. Refresh the page."; return; }
-        if (!map) {
-            map = L.map("studentMap").setView([23.81, 90.41], 11);
-            L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
-            routeLayer = L.featureGroup().addTo(map);
-        }
-        routeLayer.clearLayers();
-        const assignment = transport.assignments.find(a => a.bus_id === id);
-        const route = transport.routes.find(r => r.id === assignment?.route_id);
-        const geometry = route?.route_geometry;
-        const raw = Array.isArray(geometry) ? geometry : geometry?.coordinates;
-        const points = (Array.isArray(raw) ? raw : []).filter(p => Array.isArray(p) && validPoint(p[1], p[0])).map(p => [p[1], p[0]]);
-        if (points.length > 1) L.polyline(points, {color: "#2563eb", weight: 5}).addTo(routeLayer);
-        transport.routeStops.filter(r => r.route_id === route?.id).forEach(r => {
-            const stop = transport.stops.find(s => s.id === r.stop_id);
-            if (!stop || !validPoint(stop.latitude, stop.longitude)) return;
-            const label = document.createElement("span");
-            label.textContent = `${r.stop_order}. ${stop.stop_name || "Stop"}`;
-            L.circleMarker([stop.latitude, stop.longitude], {radius: 6, color: "#2563eb", fillColor: "white", fillOpacity: 1}).bindTooltip(label).addTo(routeLayer);
-        });
-        map.invalidateSize();
-        if (routeLayer.getBounds().isValid()) map.fitBounds(routeLayer.getBounds(), {padding: [25,25], maxZoom: 16});
-        trackingStatus.textContent = id ? "Checking live location…" : "Choose a bus to track.";
-        clearInterval(timer);
-        if (id) { refreshLocation(); timer = setInterval(refreshLocation, 5000); }
-    }
-    async function refreshLocation() {
-        const id = trackingBus.value;
-        if (!id || !map || busy) return;
-        busy = true;
-        const request = generation;
-        try {
-            const {data, error} = await supabaseClient.from("bus_locations").select("bus_id,trip_id,latitude,longitude,updated_at").eq("bus_id", id).maybeSingle();
-            if (request !== generation) return;
-            if (error) throw error;
-            if (!data || !validPoint(data.latitude, data.longitude)) {
-                clearMarker(); trackingStatus.textContent = "No live GPS location available. The bus may not be on a trip."; return;
-            }
-            const age = Date.now() - Date.parse(data.updated_at);
-            if (!Number.isFinite(age) || age > 60000 || age < -30000) {
-                clearMarker(); trackingStatus.textContent = "GPS update is stale or unavailable. Waiting for fresh coordinates."; return;
-            }
-            const point = [data.latitude, data.longitude];
-            if (!busMarker) {
-                busMarker = L.marker(point, {icon: L.divIcon({className: "student-bus-marker", html: "🚌", iconSize: [36,36]})}).addTo(map);
-                map.panTo(point);
-            } else busMarker.setLatLng(point);
-            trackingStatus.textContent = "Live GPS • Refreshing every 5 seconds";
-            trackingUpdated.textContent = "Last GPS update: " + new Date(data.updated_at).toLocaleString();
-        } catch (error) {
-            if (request === generation) { clearMarker(); trackingStatus.textContent = "Could not load GPS location. Retrying…"; console.error("Student GPS error:", error); }
-        } finally { busy = false; }
-    }
-    trackingBus.addEventListener("change", () => selectTrackingBus(trackingBus.value));
-    window.addEventListener("pagehide", () => { clearInterval(timer); generation++; clearMarker(); });
-    window.addEventListener("pageshow", event => { if (event.persisted) selectTrackingBus(trackingBus.value); });
 
     await loadProfile();
 
