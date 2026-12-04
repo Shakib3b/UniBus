@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
     <!-- Student Dashboard CSS -->
-    <link rel="stylesheet" href="user.css">
+    <link rel="stylesheet" href="user.css?v=13d">
 </head>
 
 <body>
@@ -192,6 +192,17 @@
 
                     </select>
 
+                    <div class="location-actions">
+                        <button type="button" id="showMyLocation" class="track-btn">📍 Show My Location</button>
+                        <button type="button" id="stopMyLocation" class="refresh-btn" disabled>Stop My Location</button>
+                    </div>
+                    <p id="myLocationStatus" role="status">Your location is optional.</p>
+                    <div class="location-metrics">
+                        <div><span>Distance from bus</span><strong id="busDistance">—</strong></div>
+                        <div><span>Nearest route stop</span><strong id="nearestStop">—</strong><span id="stopDistance">—</span></div>
+                    </div>
+                    <p class="location-note">Straight-line distances, not road distances. Your GPS is not saved to UniBus.</p>
+
                     <!-- TRACKING STATUS -->
                     <p
                         id="trackingStatus"
@@ -348,7 +359,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <!-- STUDENT DASHBOARD JAVASCRIPT -->
-    <script src="user.js"></script>
+    <script src="user.js?v=13d"></script>
 
 </body>
 </html>
